@@ -288,6 +288,14 @@ pre.prompt{white-space:pre-wrap;font:13px/1.45 ui-monospace,Menlo,Consolas,monos
       <div><label class="f" for="sH">Рост, см</label><input id="sH" inputmode="numeric" placeholder="см"></div>
       <div><label class="f" for="sW">Вес, кг</label><input id="sW" inputmode="decimal" placeholder="кг"></div>
     </div>
+    <label class="f" for="sLean">Сухая масса, кг — по желанию. Если знаешь, белок и калории считаю от неё</label>
+    <input id="sLean" inputmode="decimal" placeholder="например, 70">
+    <p class="small muted" id="sLeanNote" style="margin:6px 2px 0" hidden></p>
+    <div id="sPLeanBox" hidden>
+      <label class="f">Белок на 1 кг сухой массы</label>
+      <div class="seg" id="sPLean" style="margin:0"><button data-v="2"></button><button data-v="2.3"></button><button data-v="2.5"></button></div>
+      <p class="small muted" style="margin:6px 2px 0">2,0 — держать вес или набирать. 2,3–2,5 — на похудении, чтобы не терять мышцы.</p>
+    </div>
     <label class="f">Сколько двигаешься</label>
     <div class="opts" id="sAct"></div>
     <label class="f">Цель</label>
@@ -436,7 +444,7 @@ const GPT_PROMPT = [
 
 /* ---------- данные ---------- */
 function blank(){
-  return {v:1, settings:{sex:'m', age:null, height:null, weight:null, activity:1.55, goal:'keep', custom:null},
+  return {v:1, settings:{sex:'m', age:null, height:null, weight:null, lean:null, pLean:2, activity:1.55, goal:'keep', custom:null},
           days:{}, weights:{}, custom:[], uses:{}, recent:[]};
 }
 function load(){
@@ -482,19 +490,24 @@ function totals(k){
   for(const it of day(k).items){ t.k += it.k||0; t.p += it.p||0; t.f += it.f||0; t.c += it.c||0; }
   return t;
 }
+/* сухая масса годится, только если она меньше веса */
+const leanOk = s => s.lean > 0 && s.weight > 0 && s.lean < s.weight;
 function norm(){
   const s = S.settings;
-  const full = s.age > 0 && s.height > 0 && s.weight > 0;
+  const lean = leanOk(s) ? s.lean : null;
+  const full = s.weight > 0 && (lean || (s.age > 0 && s.height > 0));
   if(!full) return s.custom > 0 ? {kcal:s.custom, p:null, f:null, c:null, water:2000, partial:true} : null;
-  const bmr = 10*s.weight + 6.25*s.height - 5*s.age + (s.sex === 'f' ? -161 : 5);
+  // есть сухая масса — формула Кэтча — МакАрдла, нет — Миффлина — Сан Жеора
+  const bmr = lean ? 370 + 21.6*lean : 10*s.weight + 6.25*s.height - 5*s.age + (s.sex === 'f' ? -161 : 5);
   const tdee = bmr * s.activity;
   const g = GOALS[s.goal] || GOALS.keep;
   const auto = Math.round(tdee*g.k/50)*50;
   const kcal = s.custom > 0 ? s.custom : auto;
-  const p = Math.round(s.weight*g.p), f = Math.round(s.weight*g.f);
+  const pk = lean ? (s.pLean || 2) : g.p;
+  const p = Math.round((lean || s.weight)*pk), f = Math.round(s.weight*g.f);
   const c = Math.max(0, Math.round((kcal - p*4 - f*9)/4));
   const water = Math.max(1500, Math.round(s.weight*33/250)*250);
-  return {bmr:Math.round(bmr), tdee:Math.round(tdee), auto, kcal, p, f, c, water, g};
+  return {bmr:Math.round(bmr), tdee:Math.round(tdee), auto, kcal, p, f, c, water, g, lean, pk};
 }
 let toastT;
 function toast(msg){
@@ -1021,17 +1034,35 @@ ACT.forEach(a => {
 });
 document.querySelectorAll('#sSex button').forEach(b => b.onclick = () => { S.settings.sex = b.dataset.v; save(); renderSettings(); });
 document.querySelectorAll('#sGoal button').forEach(b => b.onclick = () => { S.settings.goal = b.dataset.v; save(); renderSettings(); });
-[['sAge','age'], ['sH','height'], ['sW','weight'], ['sCustom','custom']].forEach(([id, key]) => {
-  $(id).addEventListener('input', () => { const v = num($(id).value); S.settings[key] = v > 0 ? (key === 'weight' ? Math.round(v*10)/10 : Math.round(v)) : null; save(); renderNorm(); });
+document.querySelectorAll('#sPLean button').forEach(b => b.onclick = () => { S.settings.pLean = +b.dataset.v; save(); renderSettings(); });
+[['sAge','age'], ['sH','height'], ['sW','weight'], ['sLean','lean'], ['sCustom','custom']].forEach(([id, key]) => {
+  $(id).addEventListener('input', () => {
+    const v = num($(id).value);
+    S.settings[key] = v > 0 ? (key === 'weight' || key === 'lean' ? Math.round(v*10)/10 : Math.round(v)) : null;
+    save(); renderLean(); renderNorm();
+  });
 });
+const pkTxt = v => Number(v).toFixed(1).replace('.', ',');
+function renderLean(){
+  const s = S.settings, has = s.lean > 0;
+  $('sPLeanBox').hidden = !has;
+  document.querySelectorAll('#sPLean button').forEach(b => {
+    const v = +b.dataset.v; b.classList.toggle('on', v === (s.pLean || 2));
+    b.textContent = pkTxt(v) + ' г' + (has ? ' → ' + fmt(s.lean*v) : '');
+  });
+  const note = $('sLeanNote');
+  if(has && s.weight > 0 && !leanOk(s)){ note.hidden = false; note.textContent = '⚠ Сухая масса должна быть меньше веса — пока считаю от веса.'; }
+  else if(leanOk(s)){ note.hidden = false; note.textContent = 'Жира в теле примерно ' + Math.round((1 - s.lean/s.weight)*100) + '%. Перемерил — поправь цифру.'; }
+  else note.hidden = true;
+}
 function renderSettings(){
   const s = S.settings;
   document.querySelectorAll('#sSex button').forEach(b => b.classList.toggle('on', b.dataset.v === s.sex));
   document.querySelectorAll('#sGoal button').forEach(b => b.classList.toggle('on', b.dataset.v === s.goal));
   document.querySelectorAll('#sAct .opt').forEach(b => b.classList.toggle('on', +b.dataset.v === s.activity));
   const setv = (id, v) => { if(document.activeElement !== $(id)) $(id).value = v == null ? '' : String(v).replace('.', ','); };
-  setv('sAge', s.age); setv('sH', s.height); setv('sW', s.weight); setv('sCustom', s.custom);
-  renderNorm();
+  setv('sAge', s.age); setv('sH', s.height); setv('sW', s.weight); setv('sLean', s.lean); setv('sCustom', s.custom);
+  renderLean(); renderNorm();
 }
 function renderNorm(){
   const n = norm(), s = S.settings, b = $('normBox'); b.textContent = '';
@@ -1047,11 +1078,13 @@ function renderNorm(){
   const det = document.createElement('details'); det.className = 'why'; det.style.marginTop = '10px';
   const sm = document.createElement('summary'); sm.textContent = 'Откуда эти цифры'; det.appendChild(sm);
   const sexAdd = s.sex === 'f' ? '− 161' : '+ 5';
-  det.appendChild(P('1. Сколько тело тратит в покое, даже если весь день лежать (формула Миффлина — Сан Жеора): 10 × ' + fmt1(s.weight) + ' + 6,25 × ' + fmt(s.height) + ' − 5 × ' + fmt(s.age) + ' ' + sexAdd + ' = ' + fmt(n.bmr) + ' ккал.'));
+  if(n.lean) det.appendChild(P('1. Сколько тело тратит в покое, даже если весь день лежать — по сухой массе (формула Кэтча — МакАрдла): 370 + 21,6 × ' + fmt1(n.lean) + ' = ' + fmt(n.bmr) + ' ккал.'));
+  else det.appendChild(P('1. Сколько тело тратит в покое, даже если весь день лежать (формула Миффлина — Сан Жеора): 10 × ' + fmt1(s.weight) + ' + 6,25 × ' + fmt(s.height) + ' − 5 × ' + fmt(s.age) + ' ' + sexAdd + ' = ' + fmt(n.bmr) + ' ккал.'));
   det.appendChild(P('2. С учётом движения (× ' + String(s.activity).replace('.', ',') + '): ' + fmt(n.tdee) + ' ккал — столько тратишь за день.'));
   det.appendChild(P('3. Цель «' + n.g.t + '»: ' + n.g.d + ' → ' + fmt(n.auto) + ' ккал (округлил до 50).'));
   if(s.custom > 0) det.appendChild(P('Сейчас стоит твоя цифра: ' + fmt(s.custom) + ' ккал (по расчёту было бы ' + fmt(n.auto) + ').'));
-  det.appendChild(P('Белки: ' + String(n.g.p).replace('.', ',') + ' г на 1 кг веса. Жиры: ' + String(n.g.f).replace('.', ',') + ' г на 1 кг. Остальные калории — углеводы.'));
+  if(n.lean) det.appendChild(P('Белки: ' + pkTxt(n.pk) + ' г на 1 кг сухой массы: ' + pkTxt(n.pk) + ' × ' + fmt1(n.lean) + ' = ' + fmt(n.p) + ' г. Жиры: ' + String(n.g.f).replace('.', ',') + ' г на 1 кг веса. Остальные калории — углеводы.'));
+  else det.appendChild(P('Белки: ' + String(n.g.p).replace('.', ',') + ' г на 1 кг веса. Жиры: ' + String(n.g.f).replace('.', ',') + ' г на 1 кг. Остальные калории — углеводы. Знаешь сухую массу — впиши её выше, посчитаю точнее.'));
   det.appendChild(P('Вода: примерно 33 мл на 1 кг веса. В жару и в дни тренировок — больше.'));
   b.appendChild(det);
 }

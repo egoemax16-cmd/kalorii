@@ -1,6 +1,6 @@
 // Хранит приложение в телефоне, чтобы оно открывалось без интернета.
 // Когда меняем приложение — увеличить номер версии.
-const CACHE = 'kalorii-v2';
+const CACHE = 'kalorii-v3';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
