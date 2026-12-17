@@ -107,6 +107,11 @@ ul.list .x{background:none;color:var(--muted);min-height:36px;padding:4px 8px}
 .nums label{display:block;font-size:11px;color:var(--muted);text-align:center;margin-bottom:3px}
 .nums input{padding:9px 2px;text-align:center}
 .total{font-weight:600;margin:14px 2px 10px}
+#parsed{scroll-margin-top:12px}
+#saveParsed{position:sticky;bottom:calc(74px + env(safe-area-inset-bottom));box-shadow:0 4px 14px rgba(0,0,0,.2);min-height:52px;font-size:17px}
+.quick{display:flex;gap:8px;margin-bottom:12px}
+.quick .btn{flex:0 0 auto;background:var(--card);padding:11px 11px;font-size:15px}
+.quick button{flex:1;min-height:52px;font-size:16px;padding:11px 8px;white-space:nowrap}
 
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:5}
 nav.tabs button{flex:1;flex-direction:column;background:none;font-size:11px;gap:3px;padding:4px 2px;min-height:50px;color:var(--muted)}
@@ -156,6 +161,10 @@ pre.prompt{white-space:pre-wrap;font:13px/1.45 ui-monospace,Menlo,Consolas,monos
   </div>
   <div class="notice" id="homeNotice" hidden>📲 Поставь значок на экран «Домой»: внизу Safari нажми <b>Поделиться</b> → <b>На экран «Домой»</b>. Записывай еду только оттуда — так записи хранятся надёжно.</div>
   <div class="notice" id="setupNotice" hidden>Сначала заполни <b>Настройку</b> — посчитаю твою норму калорий. <button class="link" data-go="settings">Открыть →</button></div>
+  <div class="quick">
+    <a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener" aria-label="Открыть ChatGPT">📷 ChatGPT</a>
+    <button class="primary" id="quickPaste">📋 Вставить из ChatGPT</button>
+  </div>
   <div class="card hero">
     <div class="ring">
       <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" fill="none" stroke="var(--track)" stroke-width="11"/><circle id="ringArc" cx="60" cy="60" r="52" fill="none" stroke="var(--accent)" stroke-width="11" stroke-linecap="round" stroke-dasharray="0 400"/></svg>
@@ -635,17 +644,25 @@ function parseGpt(text){
 let parseT;
 $('gptText').addEventListener('input', () => { clearTimeout(parseT); parseT = setTimeout(doParse, 250); });
 function doParse(){ st.parsed = parseGpt($('gptText').value); renderParsed(); }
-$('pasteBtn').onclick = async () => {
-  try{
-    const t = await navigator.clipboard.readText();
-    if(!t || !t.trim()){ toast('Буфер пустой — сначала нажми «Копировать» в ChatGPT'); return; }
-    $('gptText').value = t; doParse();
-    if(!st.parsed.length) toast('Не понял ответ — проверь, что ChatGPT ответил блоком «ЕДА»');
-  }catch(e){
+/* «Вставить из ChatGPT» — и с главного экрана, и со страницы «Добавить» */
+async function pasteFromClipboard(){
+  let t = '';
+  try{ t = await navigator.clipboard.readText(); }
+  catch(e){
+    st.addPanel = 'gpt'; if(st.view !== 'add') go('add'); else renderAdd();
     toast('Не получилось вставить само. Долгий тап в поле → «Вставить»');
-    $('gptText').focus();
+    $('gptText').focus(); return;
   }
-};
+  if(!t || !t.trim()){ toast('Буфер пустой — сначала нажми «Копировать» в ChatGPT'); return; }
+  $('gptText').value = t;
+  st.parsed = parseGpt(t);
+  st.addPanel = 'gpt'; if(st.view !== 'add') go('add'); else renderAdd();
+  renderParsed();
+  if(st.parsed.length) setTimeout(() => $('parsed').scrollIntoView({behavior:'smooth', block:'start'}), 60);
+  else toast('Не понял ответ — проверь, что ChatGPT ответил блоком «ЕДА»');
+}
+$('pasteBtn').onclick = pasteFromClipboard;
+$('quickPaste').onclick = pasteFromClipboard;
 function renderParsed(){
   const box = $('parsed'); box.textContent = '';
   const rows = st.parsed;
@@ -1065,7 +1082,15 @@ $('importInput').onchange = async e => {
 };
 
 /* ---------- старт ---------- */
-if('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if('serviceWorker' in navigator && location.protocol !== 'file:'){
+  // Пришла новая версия приложения — один раз перезагрузиться, чтобы сразу её показать (записи не трогаются)
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if(hadController && !reloaded && !$('sheet').classList.contains('on') && !$('gptText').value){ reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 render();
 </script>
